@@ -162,13 +162,36 @@ async function runSuite(root: string) {
 		assert.doesNotMatch(segment, /verify-probe|Approved probe|Lesson pending/);
 	});
 
-	await check("generated surfaces are in sync with sources (rebuild is a no-op)", () => {
+	// JJO-3242: this check used to run build.mjs without --check, so a drifted (or hand-edited) generated
+	// surface was silently rewritten and the verifier destroyed uncommitted work. --check never writes.
+	await check("generated surfaces are in sync with sources (build --check, read-only)", () => {
 		const read = (file: string) => readFileSync(path.join(plugin, file), "utf8");
 		const before = [read("tools/wiki-query.ts"), read("tools/wiki-propose.ts")];
-		const build = spawnSync(process.execPath, [path.join(plugin, "scripts/build.mjs")], { encoding: "utf8", timeout: 60000 });
-		assert.equal(build.status, 0, build.stderr);
-		assert.equal(read("tools/wiki-query.ts"), before[0], "tools/wiki-query.ts drifted");
-		assert.equal(read("tools/wiki-propose.ts"), before[1], "tools/wiki-propose.ts drifted");
+		const build = spawnSync(process.execPath, [path.join(plugin, "scripts/build.mjs"), "--check"], { encoding: "utf8", timeout: 60000 });
+		assert.equal(read("tools/wiki-query.ts"), before[0], "build --check rewrote tools/wiki-query.ts");
+		assert.equal(read("tools/wiki-propose.ts"), before[1], "build --check rewrote tools/wiki-propose.ts");
+		assert.equal(build.status, 0, `generated surfaces drifted (rebuild with bun wiki/scripts/build.mjs): ${build.stderr}`);
+	});
+
+	await check("build --check fails on drift without rewriting the drifted surface", () => {
+		const fixture = path.join(root, "build-fixture", "wiki");
+		const files = ["scripts/build.mjs", "lib/wiki.ts", "src/query.adapter.ts", "src/propose.adapter.ts", "tools/wiki-query.ts", "tools/wiki-propose.ts"];
+		for (const file of files) {
+			mkdirSync(path.dirname(path.join(fixture, file)), { recursive: true });
+			copyFileSync(path.join(plugin, file), path.join(fixture, file));
+		}
+		mkdirSync(path.join(fixture, "../shared/lib"), { recursive: true });
+		copyFileSync(path.join(plugin, "../shared/lib/results.ts"), path.join(fixture, "../shared/lib/results.ts"));
+		const drifted = path.join(fixture, "tools/wiki-query.ts");
+		const driftedText = `${readFileSync(drifted, "utf8")}// uncommitted local edit\n`;
+		writeFileSync(drifted, driftedText);
+		const intact = readFileSync(path.join(fixture, "tools/wiki-propose.ts"), "utf8");
+		const build = spawnSync(process.execPath, [path.join(fixture, "scripts/build.mjs"), "--check"], { encoding: "utf8", timeout: 60000 });
+		assert.equal(build.status, 1, `drift must fail the check: ${build.stdout}${build.stderr}`);
+		assert.match(build.stderr, /generated_out_of_sync:tools\/wiki-query\.ts/);
+		assert.doesNotMatch(build.stderr, /wiki-propose/);
+		assert.equal(readFileSync(drifted, "utf8"), driftedText, "the drifted surface must not be rewritten");
+		assert.equal(readFileSync(path.join(fixture, "tools/wiki-propose.ts"), "utf8"), intact);
 	});
 
 	// JJO-1161 P3: the default root used to be one guessed workspace path, so a host without that checkout
