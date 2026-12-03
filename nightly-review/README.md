@@ -261,6 +261,18 @@ policy-compliant zero-cost owner after verifying quiescence and a new generation
 
 ## Verification
 
+Compare the four reconciliation modes on the same golden inputs offline:
+
+```sh
+node nightly-review/bin/compare-models.mjs
+```
+
+Fixture results exercise scoring and fallback, not real model quality or
+latency. For a separately authorized paid comparison, use `--live --max-usd
+0.05 --output /tmp/reconciliation-comparison.json`. The JSON report separates
+raw decisions and abstentions from deterministic baseline and final policy
+results; a failed model call is not a correct raw answer.
+
 ```sh
 node --test nightly-review/tests/*.test.mjs
 ```

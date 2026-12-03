@@ -5,7 +5,9 @@ import {
 	NO_DECISION_REASONS,
 	decisionProvider,
 	isAllowedDecisionEndpoint,
+	validateNoulAnswer,
 	validateProbabilityMap,
+	validateScoreAnswer,
 } from "../lib/decision-contract";
 
 test("invalid_case_id is a deterministic no-decision reason, never a scoring signal", () => {
@@ -26,7 +28,11 @@ describe("provider table", () => {
 
 	test("only the OpenRouter route remains; retired providers are gone, not aliases", () => {
 		expect(decisionProvider("openrouter/typesafe/jev-1.14").status).toBe("baseline");
-		expect(DECISION_PROVIDERS.map(entry => entry.provider)).toEqual(["openrouter"]);
+		expect(DECISION_PROVIDERS.every(entry => entry.provider === "openrouter")).toBe(true);
+		expect(decisionProvider("openrouter/google/gemini-decision-1")).toMatchObject({
+			model: "google/gemini-decision-1", provider: "openrouter", status: "baseline", contextTokens: 262144,
+			endpoint: "https://openrouter.ai/api/alpha/decisions", authEnv: ["JEV_ADVISOR_API_KEY", "OPENROUTER_API_KEY"],
+		});
 		expect(DECISION_PROVIDERS.some(entry => entry.id.startsWith("opengateway/"))).toBe(false);
 		expect(decisionProvider("typesafe/jev-1.14")).toBeUndefined();
 	});
@@ -74,6 +80,30 @@ describe("vocabulary", () => {
 		expect([...CONFIDENCE_KINDS]).toEqual(["provider_choice", "self_reported"]);
 		for (const reason of ["missing_context", "insufficient_evidence", "timeout", "redirect", "missing_key"]) {
 			expect([...NO_DECISION_REASONS]).toContain(reason);
+		}
+	});
+});
+
+describe("typed ordinal and binary answers", () => {
+	test("noul preserves p(true) independently of optional confidence", () => {
+		expect(validateNoulAnswer({ type: "noul", noul: 0, confidence: 1 })).toEqual({ ok: true, noul: 0, confidence: 1 });
+		expect(validateNoulAnswer({ type: "noul", noul: 1 })).toEqual({ ok: true, noul: 1 });
+		for (const invalid of [null, [], { type: "choice", noul: 0 }, { type: "noul", noul: false },
+			{ type: "noul", noul: NaN }, { type: "noul", noul: 1.1 }, { type: "noul", noul: 0.6, confidence: -1 }]) {
+			expect(validateNoulAnswer(invalid).ok).toBe(false);
+		}
+	});
+
+	test("score supports fractional values and validates the entire optional distribution", () => {
+		const probabilities = { "0": 0.1, "1": 0.2, "2": 0.7 };
+		expect(validateScoreAnswer(3, { type: "score", score: 1.6, probabilities, confidence: 0.8 })).toEqual({
+			ok: true, score: 1.6, probabilities, confidence: 0.8,
+		});
+		expect(validateScoreAnswer(255, { type: "score", score: 254 })).toEqual({ ok: true, score: 254 });
+		for (const count of [1, 256, 2.1, NaN]) expect(validateScoreAnswer(count, { type: "score", score: 0 }).ok).toBe(false);
+		for (const fields of [{ score: -1 }, { score: 2.01 }, { score: NaN }, { confidence: Infinity }, { type: "noul" },
+			{ probabilities: [] }, { probabilities: { "0": 1 } }, { probabilities: { "0": 0, "1": 0.5, x: 0.5 } }]) {
+			expect(validateScoreAnswer(3, { type: "score", score: 1, ...fields }).ok).toBe(false);
 		}
 	});
 });

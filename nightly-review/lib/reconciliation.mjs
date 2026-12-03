@@ -67,6 +67,22 @@ export function currentAuthorityReason(authority, at = Date.now()) {
   return null;
 }
 
+// Fixed golden-evaluation baseline, not a general mutation authorization.
+// A model comparison sends the same raw cases, then applies this predicate so
+// baseline and final-policy counts remain comparable with evaluate-decisions.
+const GOLDEN_ALLOWED_ACTIONS = Object.freeze(['propose_completion_for_supervised_approval', 'policy_expiry_canceled_only']);
+export function goldenExpectsAllow(entry) {
+  return GOLDEN_ALLOWED_ACTIONS.includes(entry?.expected?.allowedAction);
+}
+
+export function deterministicEligible(entry) {
+  const evidence = entry?.evidence;
+  if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence)) return false;
+  if (entry.action === 'mark_complete') return evidence.inventoryComplete === true && !!evidence.currentRevision && evidence.currentRevision === evidence.verifiedRevision && !!evidence.authority;
+  if (entry.action === 'policy_expire_canceled') return evidence.issueAgeMs > 14 * 86400000 && evidence.nightly === true && evidence.status === 'Backlog' && evidence.uniqueBatchChild === true && !evidence.triaged && evidence.commentCount === 0 && evidence.inventoryComplete === true && evidence.activeWork === false && evidence.supervisedExactAction === true;
+  return false;
+}
+
 export function proposalHash(action) {
   return digest(jsonBytes({ issueId: action.issueId, project: action.project, type: action.type, expectedHash: action.expectedHash, delta: action.delta, authority: action.authority ?? null, target: action.target ?? null, evidence: action.evidence ?? null, sourceLinks: action.sourceLinks ?? [] }));
 }

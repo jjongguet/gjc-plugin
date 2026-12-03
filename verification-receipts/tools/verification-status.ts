@@ -42,6 +42,16 @@ export const DECISION_PROVIDERS: readonly DecisionProvider[] = [
 		contextTokens: 262144,
 		note: "Advisor tier/check and verification adequacy baseline. Jev 1.14 also reads image parts in state (image/png|jpeg, 256-1568 px per side) and answers box questions; $0.042 per 1M input tokens, output free. OpenRouter labels this credential `jjong-router`.",
 	},
+	{
+		id: "openrouter/google/gemini-decision-1",
+		provider: "openrouter",
+		model: "google/gemini-decision-1",
+		endpoint: "https://openrouter.ai/api/alpha/decisions",
+		authEnv: ["JEV_ADVISOR_API_KEY", "OPENROUTER_API_KEY"],
+		status: "baseline",
+		contextTokens: 262144,
+		note: "$0.10/1M input tokens, $0 output; text+image+audio+video+file inputs; noul/choice(2..255)/score(2..255).",
+	},
 ];
 
 const DECISION_ORIGINS = new Set(["https://openrouter.ai", "https://api.typesafe.ai"]);
@@ -123,6 +133,38 @@ export function validateProbabilityMap(labels: readonly string[], value: unknown
 	const total = Object.values(probabilities).reduce((sum, number) => sum + number, 0);
 	if (options.complete ? Math.abs(total - 1) > 1e-6 : total > 1 + 1e-6) return { ok: false, reason: "sum" };
 	return { ok: true, probabilities };
+}
+
+type InvalidTypedAnswer = { ok: false; reason: "invalid_answer" };
+
+function decisionAnswerOfType(value: unknown, type: "noul" | "score"): value is Record<string, unknown> & { confidence?: number } {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const answer = value as Record<string, unknown>;
+	const c = answer.confidence;
+	return answer.type === type && (c === undefined || (typeof c === "number" && c >= 0 && c <= 1));
+}
+
+/** A noul is the probability of true, not a boolean or a provider confidence. */
+export function validateNoulAnswer(answer: unknown): InvalidTypedAnswer | { ok: true; noul: number; confidence?: number } {
+	if (!decisionAnswerOfType(answer, "noul") || typeof answer.noul !== "number" || !(answer.noul >= 0 && answer.noul <= 1)) {
+		return { ok: false, reason: "invalid_answer" };
+	}
+	return { ok: true, noul: answer.noul, ...(answer.confidence === undefined ? {} : { confidence: answer.confidence }) };
+}
+
+/** Scores may be fractional; distribution keys, when present, are zero-based ordinal indices. */
+export function validateScoreAnswer(criteriaCount: number, answer: unknown): InvalidTypedAnswer | {
+	ok: true; score: number; confidence?: number; probabilities?: Record<string, number>;
+} {
+	if (!Number.isInteger(criteriaCount) || criteriaCount < 2 || criteriaCount > 255 || !decisionAnswerOfType(answer, "score") ||
+		typeof answer.score !== "number" || !(answer.score >= 0 && answer.score <= criteriaCount - 1)) {
+		return { ok: false, reason: "invalid_answer" };
+	}
+	const checked = { ok: true as const, score: answer.score, ...(answer.confidence === undefined ? {} : { confidence: answer.confidence }) };
+	if (answer.probabilities === undefined) return checked;
+	const labels = Array.from({ length: criteriaCount }, (_, i) => String(i));
+	const map = validateProbabilityMap(labels, answer.probabilities, { complete: true });
+	return map.ok ? { ...checked, probabilities: map.probabilities } : { ok: false, reason: "invalid_answer" };
 }
 
 import { constants as resultsConstants, promises as resultsFs } from 'node:fs';

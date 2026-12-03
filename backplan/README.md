@@ -86,6 +86,16 @@ Repo root: `bun run build:backplan`, `bun run test:backplan`. The generated
 package embeds `shared/lib/results.ts` and its core/adapter sources; rebuild
 after any `lib/` or `src/` change.
 
+## Optional semantic alignment (source checkout only)
+
+From the repo root, `bun backplan/scripts/evaluate-alignment.ts <plan.json>`
+does not contact a provider. Add `--live` only for a plan that may be sent
+to OpenRouter at your expense (`JEV_ADVISOR_API_KEY`, then `OPENROUTER_API_KEY`).
+One Gemini Decisions request asks about a goal gap, a missing success criterion
+and verifiability. An adopted answer is advice, not proof; a timeout, missing
+key or invalid answer never changes the deterministic check. This CLI is not
+part of the installed `backplan_check` tool.
+
 ## Boundaries
 
 Local-only: this plugin adds no provider, credential or network channel.
