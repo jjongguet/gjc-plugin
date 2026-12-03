@@ -89,14 +89,21 @@ instead of guessing what source availability cannot establish:
    `session`/`worktree`/`branch` so the rendered execution line is filled).
 2. Fix **every** `errors[]` entry until the tool says `ok`; treat `warnings[]`
    as judgment calls. The tool is the contract, not a suggestion.
-3. Create or reuse the Linear project (`linear.project`; for `create` mode use
+3. *(Optional, source checkout)* If a draft passes `backplan_check: ok` and may
+   be sent to OpenRouter (`JEV_ADVISOR_API_KEY` or `OPENROUTER_API_KEY`), run
+   `bun backplan/scripts/evaluate-alignment.ts <plan.json> --live` (or omit
+   `--live` for a keyless deterministic precheck) to catch semantic `goal_gap`,
+   `missing_criterion`, or low `verifiability` via `google/gemini-decision-1`
+   before creating Linear issues. This check is advisory-only: it never modifies
+   `digest`, alters `backplan_check`, or writes to Linear.
+4. Create or reuse the Linear project (`linear.project`; for `create` mode use
    the rendered description), then create the issues with the rendered
    `description` and `labels`, in plan order. Create any missing label first
    (`save_issue_label`) so registration cannot half-fail.
-4. Start trace:
+5. Start trace:
    `python3 ~/.gjc/agent/policy/bin/linear-trace.py record --issue JJO-N --event start --authority user-approved --summary '실행 연결 …' --publish`.
    Include the plan digest in the first trace summary or the issue footer.
-5. Execute issue-based. Checkpoint/commit/verification/delivery events follow
+6. Execute issue-based. Checkpoint/commit/verification/delivery events follow
    `rule://linear-work`; a material plan change is a `scope-change` event and,
    when the plan itself changes, a fresh `backplan_check` run.
 
