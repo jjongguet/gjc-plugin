@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { createScheduler, LABEL, parseSchedulerArgs } from '../lib/scheduler.mjs';
+import { validateSchedule } from '../lib/prepare.mjs';
 
 function fixture(t, extra = {}) {
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'nightly-scheduler-')));
@@ -136,4 +137,18 @@ test('failed bootstrap removes only owned plist and preserves a disabled receipt
   assert.equal(fs.existsSync(f.plist), false);
   const receipt = JSON.parse(fs.readFileSync(path.join(f.home, '.gjc-plugin', 'nightly-review', 'scheduler-install.json'), 'utf8'));
   assert.equal(receipt.state, 'disabled');
+});
+
+test('committed schedule.json and projects.json align with active repos and mini ownerHost SSOT', () => {
+  const schedulePath = fileURLToPath(new URL('../config/schedule.json', import.meta.url));
+  const projectsPath = fileURLToPath(new URL('../config/projects.json', import.meta.url));
+  const schedule = JSON.parse(fs.readFileSync(schedulePath, 'utf8'));
+  const projects = JSON.parse(fs.readFileSync(projectsPath, 'utf8'));
+  validateSchedule(schedule, projects.repos);
+  assert.equal(schedule.ownerHost, 'jjong-macminiui-Macmini.local');
+  const retired = ['lookbook', 'lookbook-product', 'whoos', 'content-lanes'];
+  for (const repo of retired) {
+    assert.equal(Object.hasOwn(projects.repos, repo), false, `${repo} must stay removed from projects.json`);
+    assert.equal(schedule.repos.includes(repo), false, `${repo} must stay removed from schedule.json`);
+  }
 });

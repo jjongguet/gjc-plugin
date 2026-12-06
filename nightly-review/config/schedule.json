@@ -4,5 +4,15 @@
   "timezone": "Asia/Seoul",
   "hour": 5,
   "minute": 0,
-  "repos": ["infra", "yyaz-studio", "lookbook", "shortform_studio_shorts", "yyaz-web", "gjc-plugin", "whoos", "dev-utility", "civitaired", "content-lanes", "shared", "personal-wiki"]
+  "repos": [
+    "infra",
+    "yyaz-studio",
+    "shortform_studio_shorts",
+    "yyaz-web",
+    "gjc-plugin",
+    "dev-utility",
+    "civitaired",
+    "shared",
+    "personal-wiki"
+  ]
 }

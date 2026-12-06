@@ -231,8 +231,15 @@ node nightly-review/bin/nightly-scheduler.mjs status --json
 node nightly-review/bin/nightly-scheduler.mjs uninstall --json
 ```
 
-The Git template installs only in the existing user `gui/<uid>` domain, using
-absolute canonical Node/entry/config/HOME/log paths. No sudo, daemon, KeepAlive,
+The Git template (`scheduler/org.jjongguet.nightly-review.plist.in`) installs only
+in the existing user `gui/<uid>` domain, using absolute canonical
+Node/entry/config/HOME/log paths. Host-wide LaunchAgent declarations
+(`launchd/hosts/{mini,mbp}.json`, e.g., `local.jjongguet.code-review-12h`) and
+host repository routing (`launchd/repo-routing.json`) have their SSOT in
+`jjongguet-org/infra`; `config/schedule.json` (`ownerHost:
+jjong-macminiui-Macmini.local`) and `org.jjongguet.nightly-review.plist.in` are
+standalone opt-in configuration/templates for `nightly-scheduler.mjs`, not an
+`infra`-managed LaunchAgent. No sudo, daemon, KeepAlive,
 RunAtLoad, paid loop, login workaround or GJC auto-session. A receipt binds installed
 plist/config/entry/node hashes; status also queries actual launchd state. Modified
 or unowned plists cannot be overwritten/removed. Uninstall bootouts only the owned
