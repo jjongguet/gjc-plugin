@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { collectSessions, parseMiniRecords, parseTmuxRow } from "../lib/collect.mjs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { collectSessions, MINI_SCRIPT, parseMiniRecords, parseTmuxRow } from "../lib/collect.mjs";
 import { epochOf, fail, fakeRunner, iso, NOW, ok, tempWorktree } from "./helpers.mjs";
 
 function laneRunner({ listing, worktree, status = " M notes.md\0" }) {
@@ -84,8 +88,8 @@ test("mini records parse into sessions with the tmux age when a session matches 
   const origin = "/srv/jjongguet";
   const remoteOutput = [
     `origin\t${origin}`,
-    `repo\twhoos\tfeat/whoos-contract\t2\t4\t2026-10-27T00:00:00+09:00\tfeat: contract\tabc123\thttps://github.com/jjongguet/whoos.git`,
-    `tmux\tgjc-whoos\t${epochOf(30)}\t${origin}/whoos`,
+    `repo\tshortform_studio_shorts\tfeat/shorts-contract\t2\t4\t2026-10-27T00:00:00+09:00\tfeat: contract\tabc123\thttps://github.com/jjongguet-org/shortform_studio_shorts.git`,
+    `tmux\tgjc-shorts\t${epochOf(30)}\t${origin}/shortform_studio_shorts`,
   ].join("\n");
   const runner = fakeRunner([
     (command, args) => (command === "tmux" && args[0] === "ls" ? ok("") : null),
@@ -95,14 +99,98 @@ test("mini records parse into sessions with the tmux age when a session matches 
   assert.deepEqual(errors, []);
   assert.equal(sessions.length, 1);
   const [session] = sessions;
-  assert.equal(session.id, "mini:whoos");
-  assert.equal(session.worktree, `${origin}/whoos`);
-  assert.equal(session.branch, "feat/whoos-contract");
+  assert.equal(session.id, "mini:shortform_studio_shorts");
+  assert.equal(session.worktree, `${origin}/shortform_studio_shorts`);
+  assert.equal(session.branch, "feat/shorts-contract");
   assert.equal(session.commitsLastWindow, 2);
   assert.equal(session.dirty, 4);
   assert.equal(session.ageMinutes, 30);
   assert.equal(session.sha, "abc123");
-  assert.equal(session.remote, "https://github.com/jjongguet/whoos.git");
+  assert.equal(session.remote, "https://github.com/jjongguet-org/shortform_studio_shorts.git");
+});
+
+test("mini worktree records under <repo>/.worktrees/* and ~/.gjc/agent/.worktrees/* keep exact paths and tmux matching", async () => {
+  const origin = "/srv/jjongguet";
+  const agentWorktree = "/srv/.gjc/agent/.worktrees/jjo-4290";
+  const repoWorktree = `${origin}/infra/.worktrees/jjo-4280`;
+  const remoteOutput = [
+    `origin\t${origin}`,
+    `repo\tinfra\tjjo-4280\t1\t0\t2026-10-27T01:30:00+09:00\tfix: sync\tabc123\thttps://github.com/jjongguet-org/infra.git\t1\t${epochOf(25)}\t${repoWorktree}`,
+    `repo\tagent-config\tjjo-4290\t0\t2\t2026-10-27T01:00:00+09:00\tchore: rules\tdef456\thttps://github.com/jjongguet-org/agent-config.git\t\t\t${agentWorktree}`,
+    `tmux\tgjc-infra\t${epochOf(25)}\t${repoWorktree}`,
+  ].join("\n");
+  const runner = fakeRunner([
+    (command, args) => (command === "tmux" && args[0] === "ls" ? ok("") : null),
+    (command) => (command === "ssh" ? ok(remoteOutput) : null),
+  ]);
+  const { sessions, errors } = await collectSessions({ runner, now: NOW, miniHost: "macmini" });
+  assert.deepEqual(errors, []);
+  assert.equal(sessions.length, 2);
+
+  const [infraWt, agentWt] = sessions;
+  assert.equal(infraWt.id, "mini:infra/jjo-4280");
+  assert.equal(infraWt.name, "infra/jjo-4280");
+  assert.equal(infraWt.worktree, repoWorktree);
+  assert.equal(infraWt.tmuxSession, "gjc-infra");
+  assert.equal(infraWt.tmuxAlive, true);
+  assert.equal(infraWt.ageMinutes, 25);
+
+  assert.equal(agentWt.id, "mini:agent-config/jjo-4290");
+  assert.equal(agentWt.name, "agent-config/jjo-4290");
+  assert.equal(agentWt.worktree, agentWorktree);
+  assert.equal(agentWt.tmuxSession, null);
+  assert.equal(agentWt.tmuxAlive, null);
+});
+
+test("MINI_SCRIPT scans <repo>/.worktrees/* and ~/.gjc/agent/.worktrees/* without lanes/*", (t) => {
+  assert.doesNotMatch(MINI_SCRIPT, /\/lanes\//);
+  const home = mkdtempSync(path.join(os.tmpdir(), "supervisor-mini-script-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+
+  const origin = path.join(home, "jjongguet");
+  const infraDir = path.join(origin, "infra");
+  const shortsDir = path.join(origin, "shortform_studio_shorts");
+  const agentDir = path.join(home, ".gjc", "agent");
+  mkdirSync(origin, { recursive: true });
+  mkdirSync(path.dirname(agentDir), { recursive: true });
+
+  const git = (cwd, args) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
+  const initRepo = (dir, remote) => {
+    mkdirSync(dir, { recursive: true });
+    git(dir, ["init", "-b", "main"]);
+    git(dir, ["config", "user.email", "test@example.com"]);
+    git(dir, ["config", "user.name", "Test"]);
+    git(dir, ["remote", "add", "origin", remote]);
+    writeFileSync(path.join(dir, "README.md"), "init\n");
+    git(dir, ["add", "README.md"]);
+    git(dir, ["commit", "-m", "init"]);
+  };
+
+  initRepo(infraDir, "https://github.com/jjongguet-org/infra.git");
+  const infraWt = path.join(infraDir, ".worktrees", "jjo-10");
+  git(infraDir, ["worktree", "add", "-b", "jjo-10", infraWt]);
+
+  initRepo(shortsDir, "https://github.com/jjongguet-org/shortform_studio_shorts.git");
+  git(shortsDir, ["checkout", "-b", "leftover-branch"]);
+
+  initRepo(agentDir, "https://github.com/jjongguet-org/agent-config.git");
+  const agentWt = path.join(agentDir, ".worktrees", "jjo-20");
+  git(agentDir, ["worktree", "add", "-b", "jjo-20", agentWt]);
+
+  const stdout = execFileSync("sh", ["-c", MINI_SCRIPT], {
+    env: { ...process.env, HOME: home },
+    encoding: "utf8",
+  });
+  const parsed = parseMiniRecords(stdout);
+  assert.equal(parsed.origin, origin);
+  assert.equal(parsed.repos.length, 2);
+
+  const byBranch = new Map(parsed.repos.map(r => [r.branch, r]));
+  assert.equal(byBranch.has("leftover-branch"), false);
+  assert.equal(byBranch.get("jjo-10")?.repo, "infra");
+  assert.equal(byBranch.get("jjo-10")?.worktree, infraWt);
+  assert.equal(byBranch.get("jjo-20")?.repo, "agent-config");
+  assert.equal(byBranch.get("jjo-20")?.worktree, agentWt);
 });
 
 test("parseMiniRecords keeps usable rows and ignores noise", () => {

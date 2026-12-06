@@ -3,10 +3,11 @@
 // Lane sessions are local tmux sessions started by lane-gjc (`lane-<name>`); the
 // pane's working directory is the lane worktree, which is the authoritative
 // worktree pointer. Mini sessions are non-integration-branch checkouts under
-// ~/jjongguet and its lane worktrees on the mini host, read over one bounded ssh
-// call. Lane worktrees matter: a mini session created by `mini-gjc run --lane`
-// works inside ~/jjongguet/lanes/<repo>-<name>-<date>, so scanning only the top
-// level reports the lane as missing and masks a stalled session (JJO-913).
+// ~/jjongguet/*, ~/jjongguet/<repo>/.worktrees/*, and ~/.gjc/agent/.worktrees/*
+// on the mini host, read over one bounded ssh call. Scanning worktrees matters
+// because sessions work inside <repo>/.worktrees/<branch> (and
+// ~/.gjc/agent/.worktrees/<branch>), so scanning only the top level misses
+// active worktrees and masks stalled sessions (JJO-913, JJO-4290).
 //
 // Every failure is returned as data: a missing worktree, unreachable host or
 // failing git command must not abort the run.
@@ -180,8 +181,9 @@ async function laneSessionFacts({ row, runner, now }) {
 
 // One ssh round trip. The remote script prints tab-separated records so a
 // partially failed checkout still yields the other rows.
-const MINI_SCRIPT = `
+export const MINI_SCRIPT = `
 set -u
+if [ -n "\${ZSH_VERSION:-}" ]; then setopt null_glob; fi
 origin="$HOME/jjongguet"
 printf 'origin\\t%s\\n' "$origin"
 now=$(date +%s)
@@ -190,15 +192,27 @@ printf '%s\\n' "$tmux_rows" | while IFS='|' read -r n c p; do
   [ -n "\${n:-}" ] || continue
   printf 'tmux\\t%s\\t%s\\t%s\\n' "$n" "$c" "$p"
 done
-for d in "$origin"/*/ "$origin"/lanes/*/; do
-  # 워크트리의 .git 은 디렉터리가 아니라 파일이라 -d 로 검사하면 레인이 전부 빠진다.
+for d in "$origin"/*/ "$origin"/*/.worktrees/*/ "$HOME"/.gjc/agent/.worktrees/*/; do
+  # 워크트리의 .git 은 디렉터리가 아니라 파일이라 -d 로 검사하면 워크트리가 전부 빠진다.
   [ -e "$d/.git" ] || continue
-  case "$d" in "$origin"/lanes/*)
-    lane_remote=$(git -C "$d" config --get remote.origin.url 2>/dev/null)
-    lane_repo=$(printf '%s' "$lane_remote" | sed -E 's#.*/([^/]+?)(\\.git)?$#\\1#')
-    repo="\${lane_repo:-$(basename "$d")}"
-    ;;
-  *) repo=$(basename "$d") ;;
+  case "$d" in
+    "$origin"/*/.worktrees/*|"$HOME"/.gjc/agent/.worktrees/*)
+      wt_remote=$(git -C "$d" config --get remote.origin.url 2>/dev/null)
+      wt_repo=$(printf '%s' "$wt_remote" | sed -E 's#\\.git$##; s#.*[/:]([^/:]+)$#\\1#')
+      if [ -z "\${wt_repo:-}" ]; then
+        case "$d" in
+          "$origin"/*/.worktrees/*)
+            wt_parent="\${d%%/.worktrees/*}"
+            wt_repo=$(basename "$wt_parent")
+            ;;
+          *)
+            wt_repo=$(basename "$(dirname "$(dirname "$d")")")
+            ;;
+        esac
+      fi
+      repo="\${wt_repo:-$(basename "$d")}"
+      ;;
+    *) repo=$(basename "$d") ;;
   esac
   branch=$(git -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null) || continue
   case "$branch" in main|master|dev) continue;; esac
@@ -212,13 +226,16 @@ for d in "$origin"/*/ "$origin"/lanes/*/; do
   fi
   # 살아 있는 tmux 세션이 없는 최상위 체크아웃은 세션이 아니라 남은 브랜치다.
   # (미니 최상위 레포에 남은 feature 브랜치를 세션으로 세면 정체로 잘못 보고된다.)
-  case "$d" in "$origin"/lanes/*) ;; *) [ -n "\${created:-}" ] || continue ;; esac
+  case "$d" in
+    "$origin"/*/.worktrees/*|"$HOME"/.gjc/agent/.worktrees/*) ;;
+    *) [ -n "\${created:-}" ] || continue ;;
+  esac
   dirty=$(git -C "$d" status --porcelain 2>/dev/null | wc -l | tr -d ' ')
   last_at=$(git -C "$d" log -1 --format=%cI 2>/dev/null)
   last_subject=$(git -C "$d" log -1 --format=%s 2>/dev/null)
   head=$(git -C "$d" rev-parse HEAD 2>/dev/null)
   remote=$(git -C "$d" config --get remote.origin.url 2>/dev/null)
-  printf 'repo\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$repo" "$branch" "$window" "$dirty" "$last_at" "$last_subject" "$head" "$remote" "$since_start" "\${created:-}"
+  printf 'repo\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$repo" "$branch" "$window" "$dirty" "$last_at" "$last_subject" "$head" "$remote" "$since_start" "\${created:-}" "$session_path"
 done
 `;
 
@@ -240,6 +257,7 @@ export function parseMiniRecords(stdout) {
         remote: fields[8] || null,
         commitsSinceStart: (fields[9] ?? "") === "" ? null : Number(fields[9]),
         createdSeconds: Number(fields[10] ?? "") || null,
+        worktree: fields[11] || null,
       });
     } else if (fields[0] === "tmux" && fields[1]) {
       const created = Number(fields[2]);
@@ -265,14 +283,16 @@ async function collectMiniSessions({ runner, now, host, errors }) {
     return [];
   }
   return parsed.repos.map(entry => {
-    const worktree = path.posix.join(parsed.origin, entry.repo);
+    const worktree = entry.worktree || path.posix.join(parsed.origin, entry.repo);
+    const isWorktree = path.posix.basename(path.posix.dirname(worktree)) === ".worktrees";
+    const sessionName = isWorktree ? `${entry.repo}/${path.posix.basename(worktree)}` : entry.repo;
     const tmux = parsed.tmux.find(row => row.panePath === worktree || row.panePath === `${worktree}/`);
     const createdMs = entry.createdSeconds ? entry.createdSeconds * 1000 : (tmux?.createdMs ?? null);
     const sessionErrors = [];
     return {
-      id: `mini:${entry.repo}`,
+      id: `mini:${sessionName}`,
       target: "mini",
-      name: entry.repo,
+      name: sessionName,
       tmuxSession: tmux?.name ?? null,
       tmuxAlive: createdMs ? true : null,
       paneCommand: null,
