@@ -361,6 +361,14 @@ wrote to disk:
   duration statistics. Agreement is a descriptive match rate, not
   correctness and not proof a recommended tier was honored at the model
   layer.
+- **Calibration and ROI visibility**: `strongRate` (fraction of tier
+  decisions recommending `strong`), `calibrationWarning` (`"strong_skew"` when
+  decided count `>= 20` and `strongRate >= 0.75`, otherwise `null`),
+  `unjudgedRate` (fraction of advice attempts returning `no_decision` for
+  `input_too_large` or `batch_limit`), `outcomeLinkRate` (exact-joined terminal
+  jobs / total terminal jobs when available), and `roiStatus` (`"unmeasured_roi"`
+  when terminal jobs `>= 20` and `outcomeLinkRate < 0.1`, `"measured"` when
+  `>= 20` and `>= 0.1`, or `"insufficient_samples"`).
 
 ## Measured intervals
 
