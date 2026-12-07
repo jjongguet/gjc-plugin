@@ -2984,6 +2984,134 @@ async function runSuite(root: string) {
 			assert.deepEqual([silenced.notices, silenced.events], [[], []], "alignment off silences the bridge");
 		} finally { delete process.env.JEV_BASH_BRIDGE; delete process.env.JEV_ALIGNMENT_MODE; }
 	});
+	await check("JJO-4402 calibrated tier criteria sent on systemone and openai-chat wire payloads", async () => {
+		const expectedCriteria = {
+			fast: "Single-file mechanical edits, doc typos, formatting, or simple read-only lookups",
+			balanced: "Standard multi-file feature implementation, refactoring, bug fixes, and test writing (default)",
+			strong: "Irreversible or cross-repo architecture changes, security/auth invariants, or hard root-cause debugging after failed attempts",
+		};
+		assert.deepEqual(core.TIER_CRITERIA, expectedCriteria);
+		for (const provider of ["jev", "typesafe-jev", "ollaya"]) {
+			let body: any = null;
+			const response = await core.askDecisionModel(cfg({ JEV_ADVISOR_PROVIDER: provider }), task("Implement module"), async (_url: any, init: any) => {
+				body = JSON.parse(String(init.body));
+				return system(decision("balanced"));
+			});
+			assert.equal(response.status, "decision", provider);
+			assert.deepEqual(body.questions.tier.criteria, expectedCriteria, provider);
+		}
+		let chatBody: any = null;
+		const chatResponse = await core.askDecisionModel(cfg({ JEV_ADVISOR_PROVIDER: "openrouter" }), task("Implement module"), async (_url: any, init: any) => {
+			chatBody = JSON.parse(String(init.body));
+			return chat(decision("balanced"));
+		});
+		assert.equal(chatResponse.status, "decision");
+		const systemPrompt = chatBody.messages[0].content;
+		for (const [tier, textValue] of Object.entries(expectedCriteria)) {
+			assert.ok(systemPrompt.includes(`${tier} = ${textValue}`), `openrouter system prompt must include calibrated ${tier} criteria`);
+		}
+	});
+	await check("JJO-4402 plugin_metrics surfaces strong_skew, unjudgedRate, outcomeLinkRate and unmeasured_roi", async () => {
+		const metricsModule = await import(pathToFileURL(path.join(plugin, "tools/plugin-metrics.ts")).href);
+		const sourceMetricsModule = await import(pathToFileURL(path.join(plugin, "src/metrics.adapter.ts")).href);
+		const generatedMetrics = metricsModule.default({ typebox: { Type: { Object: (x: any) => x, String: (x: any) => x, Optional: (x: any) => x, Array: (x: any) => x } } });
+		const sourceMetrics = sourceMetricsModule.default({ typebox: { Type: { Object: (x: any) => x, String: (x: any) => x, Optional: (x: any) => x, Array: (x: any) => x } } });
+		const beforeFetch = fetchCalls;
+		const beforeUnexpected = unexpectedFetches;
+
+		// 1. Missing sources -> null rates and insufficient_samples
+		env({ JEV_ADVISOR_PROVIDER: "off" });
+		const emptyReport = JSON.parse(text(await generatedMetrics.execute("jjo-4402-empty", {})));
+		assert.equal(emptyReport.strongRate, null);
+		assert.equal(emptyReport.calibrationWarning, null);
+		assert.equal(emptyReport.unjudgedRate, null);
+		assert.equal(emptyReport.outcomeLinkRate, null);
+		assert.equal(emptyReport.roiStatus, "insufficient_samples");
+
+		// 2. Boundary: 19 strong decisions (< 20) -> no strong_skew warning
+		const below20 = Array.from({ length: 19 }, () => ({ operation: "advise", advice: { status: "decision", tier: "strong", confidence: 0.9, confidenceKind: "provider_choice" } }));
+		const below20Agg = core.aggregateJevMetrics(below20);
+		assert.equal(below20Agg.strongRate, 1);
+		assert.equal(below20Agg.calibrationWarning, null);
+		assert.equal(below20Agg.unjudgedRate, 0);
+
+		// 3. Boundary: 20 decisions with 14 strong (0.70 < 0.75) -> no strong_skew warning
+		const belowRate = [
+			...Array.from({ length: 14 }, () => ({ operation: "advise", advice: { status: "decision", tier: "strong", confidence: 0.9, confidenceKind: "provider_choice" } })),
+			...Array.from({ length: 6 }, () => ({ operation: "advise", advice: { status: "decision", tier: "balanced", confidence: 0.9, confidenceKind: "provider_choice" } })),
+		];
+		const belowRateAgg = core.aggregateJevMetrics(belowRate);
+		assert.equal(belowRateAgg.strongRate, 0.7);
+		assert.equal(belowRateAgg.calibrationWarning, null);
+
+		// 4. End-to-end journal + correlation: 15/20 strong (0.75 -> strong_skew), unjudgedRate, and 1/20 terminal link (0.05 -> unmeasured_roi)
+		env({ JEV_ADVISOR_PROVIDER: "off" });
+		for (let i = 0; i < 10; i++) {
+			assert.equal((await appendPluginOutcome("jev-advisor", { operation: "advise", advice: { status: "decision", tier: "strong", confidence: 0.9, confidenceKind: "provider_choice" } }, {})).persisted, true);
+		}
+		assert.equal((await appendPluginOutcome("jev-advisor", {
+			operation: "task_advice",
+			taskAdvice: [
+				...Array.from({ length: 5 }, (_, index) => ({ index, status: "decision", tier: "strong", confidence: 0.9, basis: "provider_choice" })),
+				...Array.from({ length: 5 }, (_, index) => ({ index: index + 5, status: "decision", tier: "balanced", confidence: 0.8, basis: "provider_choice" })),
+				{ index: 10, status: "no_decision", reason: "input_too_large" },
+				{ index: 11, status: "no_decision", reason: "batch_limit" },
+				{ index: 12, status: "no_decision", reason: "provider_error" },
+			],
+		}, {})).persisted, true);
+		// 19 terminal jobs (< 20) with 0 linked -> outcomeLinkRate = 0, roiStatus = insufficient_samples
+		const stateFilePath = await version2StateFileFixture(process.env.HOME!);
+		mkdirSync(path.dirname(stateFilePath), { recursive: true, mode: 0o700 });
+		const state19 = core.emptyEvidenceV2();
+		for (let i = 0; i < 19; i++) {
+			state19.jobs[JSON.stringify(["s", `j-${i}`])] = {
+				ref: { sessionId: "s", jobId: `j-${i}` }, status: "completed", statusObservations: ["completed"],
+				durationObservations: [], requestedModelObservations: [], effectiveModelObservations: [],
+				allocatedChildIds: [], actualTier: null, observedAt: Date.now(), taskKey: null, conflicts: [],
+			};
+		}
+		writeFileSync(stateFilePath, JSON.stringify(state19), { mode: 0o600 });
+		const report19 = JSON.parse(text(await generatedMetrics.execute("jjo-4402-19", {})));
+		assert.equal(report19.strongRate, 0.75);
+		assert.equal(report19.calibrationWarning, "strong_skew");
+		assert.equal(report19.unjudgedRate, 2 / 23);
+		assert.equal(report19.outcomeLinkRate, 0);
+		assert.equal(report19.roiStatus, "insufficient_samples");
+
+		// Add 20th terminal job linked via exact join (1/20 = 0.05 < 0.1 -> unmeasured_roi)
+		const prepared1 = await core.prepareTaskRecords(stateFilePath, limits, "s", "call-linked-1", [task()], 1);
+		assert.equal(prepared1.status, "ok");
+		assert.equal((await core.updateTaskAdvice(stateFilePath, limits, { sessionId: "s", toolCallId: "call-linked-1", taskIndex: 0 }, prepared1.value[0].token, advice("balanced"), 2)).status, "ok");
+		assert.equal((await core.observeTaskLaunch(stateFilePath, limits, "s", "call-linked-1", true, 0, { sessionId: "s", jobId: "j-linked-1" }, 3)).status, "ok");
+		assert.equal((await core.observeTerminalJob(stateFilePath, limits, { sessionId: "s", jobId: "j-linked-1" }, { status: "completed", durationMs: 100 }, 4)).status, "ok");
+
+		for (const tool of [generatedMetrics, sourceMetrics]) {
+			const skewedReport = JSON.parse(text(await tool.execute("jjo-4402-skew", {})));
+			assert.equal(skewedReport.strongRate, 0.75);
+			assert.equal(skewedReport.calibrationWarning, "strong_skew");
+			assert.equal(skewedReport.unjudgedRate, 2 / 23);
+			assert.equal(skewedReport.outcomeLinkRate, 1 / 20);
+			assert.equal(skewedReport.roiStatus, "unmeasured_roi");
+			assert.equal(skewedReport.plugins["jev-advisor"].metrics.strongRate, 0.75);
+			assert.equal(skewedReport.plugins["jev-advisor"].metrics.calibrationWarning, "strong_skew");
+			assert.equal(skewedReport.plugins["jev-advisor"].metrics.unjudgedRate, 2 / 23);
+		}
+
+		// Add 21st terminal job, linked, wait: 2/21 = 0.0952 < 0.1 -> still unmeasured_roi; add 22nd linked -> 3/22 >= 0.1 -> measured
+		for (const idx of [2, 3]) {
+			const callId = `call-linked-${idx}`, jobId = `j-linked-${idx}`;
+			const prepared = await core.prepareTaskRecords(stateFilePath, limits, "s", callId, [task()], 1);
+			assert.equal(prepared.status, "ok");
+			assert.equal((await core.updateTaskAdvice(stateFilePath, limits, { sessionId: "s", toolCallId: callId, taskIndex: 0 }, prepared.value[0].token, advice("balanced"), 2)).status, "ok");
+			assert.equal((await core.observeTaskLaunch(stateFilePath, limits, "s", callId, true, 0, { sessionId: "s", jobId }, 3)).status, "ok");
+			assert.equal((await core.observeTerminalJob(stateFilePath, limits, { sessionId: "s", jobId }, { status: "completed", durationMs: 100 }, 4)).status, "ok");
+		}
+		const measuredReport = JSON.parse(text(await generatedMetrics.execute("jjo-4402-measured", {})));
+		assert.equal(measuredReport.outcomeLinkRate, 3 / 22);
+		assert.equal(measuredReport.roiStatus, "measured");
+		assert.equal(fetchCalls, beforeFetch);
+		assert.equal(unexpectedFetches, beforeUnexpected);
+	});
 	console.log(JSON.stringify({ kind: "api-package-test-report", cases, failures, scriptedFetchCalls: fetchCalls, unexpectedFetches, realNetworkCalls: 0, generatedArtifactsCompared: 9 }));
 	console.log(failures ? `FAILED ${failures}/${cases}` : `ALL PASS (${cases} cases)`);
 	process.exitCode = failures || cases === 0 ? 1 : 0;

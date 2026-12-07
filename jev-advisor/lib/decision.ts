@@ -268,6 +268,12 @@ function loadPluginEnv(): Env {
 	return read.status === "read" ? parseEnvFile(read.text) : {};
 }
 
+export const TIER_CRITERIA: Record<Tier, string> = {
+	fast: "Single-file mechanical edits, doc typos, formatting, or simple read-only lookups",
+	balanced: "Standard multi-file feature implementation, refactoring, bug fixes, and test writing (default)",
+	strong: "Irreversible or cross-repo architecture changes, security/auth invariants, or hard root-cause debugging after failed attempts",
+};
+
 const CHECK_CRITERIA: Record<CheckVerdict, string> = {
 	correct: "The artifact satisfies the stated check question",
 	incorrect: "The artifact does not satisfy the stated check question",
@@ -292,7 +298,7 @@ const REQUEST_STYLES = {
 							content:
 								"You are a delegation-effort advisor for a coding agent. Given one complete subagent task assignment, decide how much model effort it warrants. " +
 								'Reply with ONLY JSON: {"tier":"fast"|"balanced"|"strong","confidence":<number from 0 to 1>,"rationale":"<max 120 chars>"}. ' +
-								"fast = mechanical or small measured edits; balanced = default implementation work; strong = multi-file reasoning, architecture decisions, or high blast radius.",
+								`fast = ${TIER_CRITERIA.fast}; balanced = ${TIER_CRITERIA.balanced}; strong = ${TIER_CRITERIA.strong}.`,
 						},
 						{ role: "user", content: assignment },
 					],
@@ -336,11 +342,7 @@ const REQUEST_STYLES = {
 						tier: {
 							type: "choice",
 							instructions: "How much model effort does this subagent task assignment warrant?",
-							criteria: {
-								fast: "Mechanical or small measured edits",
-								balanced: "Default implementation work",
-								strong: "Multi-file reasoning, architecture decisions, or high blast radius",
-							},
+							criteria: TIER_CRITERIA,
 						},
 					},
 				}),
@@ -1962,6 +1964,9 @@ export interface JevMetrics {
 		cancelled: number; stored: number; unavailable: number;
 	}>>;
 	evidenceStorage: MetricsFieldCounts;
+	strongRate: number | null;
+	calibrationWarning: "strong_skew" | null;
+	unjudgedRate: number | null;
 }
 
 export type JournalSourceReason = "store_busy" | "store_corrupt" | "unsafe_path" | "resource_limit" | "changed_during_read" | "store_unavailable";
@@ -2076,6 +2081,11 @@ export interface PluginMetricsReport {
 		endToEndInvocationMs: null; providerCost: null; tokenUsage: null;
 		quality: null; accuracy: null; causalRoi: null;
 	};
+	strongRate: number | null;
+	calibrationWarning: "strong_skew" | null;
+	unjudgedRate: number | null;
+	outcomeLinkRate: number | null;
+	roiStatus: "unmeasured_roi" | "measured" | "insufficient_samples";
 	limitations: string[];
 }
 
@@ -2227,7 +2237,14 @@ export function aggregateJevMetrics(records: Record<string, unknown>[]): JevMetr
 		},
 		evidenceObservations: {},
 		evidenceStorage: metricsEmptyFieldCounts(),
+		strongRate: null,
+		calibrationWarning: null,
+		unjudgedRate: null,
 	};
+	let decidedCount = 0;
+	let strongDecisions = 0;
+	let adviceAttempts = 0;
+	let unjudgedCount = 0;
 
 	for (const record of records) {
 		const op = String(record.operation);
@@ -2237,10 +2254,17 @@ export function aggregateJevMetrics(records: Record<string, unknown>[]): JevMetr
 			report.manualAdvice.invocations++;
 			if (advice !== undefined) {
 				report.manualAdvice.present++;
+				adviceAttempts++;
 				metricsBump(report.manualAdvice.byStatus, String(advice.status));
 				if (advice.tier !== undefined) metricsBump(report.manualAdvice.byTier, String(advice.tier));
 				if (advice.confidenceKind !== undefined) metricsBump(report.manualAdvice.confidenceBasis, String(advice.confidenceKind));
 				if (advice.reason !== undefined) metricsBump(report.manualAdvice.byReason, String(advice.reason));
+				if (advice.status === "decision") {
+					decidedCount++;
+					if (advice.tier === "strong") strongDecisions++;
+				} else if (advice.status === "no_decision" && (advice.reason === "input_too_large" || advice.reason === "batch_limit")) {
+					unjudgedCount++;
+				}
 			}
 		}
 		const check = record.check as Record<string, unknown> | undefined;
@@ -2262,10 +2286,17 @@ export function aggregateJevMetrics(records: Record<string, unknown>[]): JevMetr
 				report.taskAdvice.batchesWithEntries++;
 				for (const task of taskAdvice) {
 					report.taskAdvice.entries++;
+					adviceAttempts++;
 					metricsBump(report.taskAdvice.byStatus, String(task.status));
 					if (task.tier !== undefined) metricsBump(report.taskAdvice.byTier, String(task.tier));
 					if (task.basis !== undefined) metricsBump(report.taskAdvice.confidenceBasis, String(task.basis));
 					if (task.reason !== undefined) metricsBump(report.taskAdvice.byReason, String(task.reason));
+					if (task.status === "decision") {
+						decidedCount++;
+						if (task.tier === "strong") strongDecisions++;
+					} else if (task.status === "no_decision" && (task.reason === "input_too_large" || task.reason === "batch_limit")) {
+						unjudgedCount++;
+					}
 				}
 			}
 		}
@@ -2288,6 +2319,9 @@ export function aggregateJevMetrics(records: Record<string, unknown>[]): JevMetr
 			if (evidenceStorage.reason !== undefined) metricsBump(report.evidenceStorage.byReason, String(evidenceStorage.reason));
 		}
 	}
+	report.strongRate = decidedCount > 0 ? strongDecisions / decidedCount : null;
+	report.calibrationWarning = decidedCount >= 20 && report.strongRate !== null && report.strongRate >= 0.75 ? "strong_skew" : null;
+	report.unjudgedRate = adviceAttempts > 0 ? unjudgedCount / adviceAttempts : null;
 	return report;
 }
 
@@ -2472,6 +2506,17 @@ export async function buildPluginMetricsReport(): Promise<PluginMetricsReport> {
 	if (telemetry.status === "missing") limitations.push("telemetry_source_missing");
 	if (telemetry.status === "unavailable") limitations.push("telemetry_source_unavailable");
 	limitations.push("telemetry_usage_only_when_provider_reports_it", "telemetry_join_limited_by_independent_retention", "report_scope_vs_record_scope");
+	const jevMetrics = plugins["jev-advisor"].metrics;
+	const strongRate = jevMetrics?.strongRate ?? null;
+	const calibrationWarning = jevMetrics?.calibrationWarning ?? null;
+	const unjudgedRate = jevMetrics?.unjudgedRate ?? null;
+	const terminalJobs = correlation.status === "ok" && correlation.metrics ? correlation.metrics.terminalJobs : null;
+	const outcomeLinkRate = terminalJobs && terminalJobs.count > 0 ? terminalJobs.joined / terminalJobs.count : null;
+	const roiStatus: PluginMetricsReport["roiStatus"] = !terminalJobs || terminalJobs.count < 20
+		? "insufficient_samples"
+		: outcomeLinkRate !== null && outcomeLinkRate < 0.1
+			? "unmeasured_roi"
+			: "measured";
 	return {
 		schemaVersion: 1,
 		report: "plugin_metrics",
@@ -2490,6 +2535,11 @@ export async function buildPluginMetricsReport(): Promise<PluginMetricsReport> {
 			endToEndInvocationMs: null, providerCost: null, tokenUsage: null,
 			quality: null, accuracy: null, causalRoi: null,
 		},
+		strongRate,
+		calibrationWarning,
+		unjudgedRate,
+		outcomeLinkRate,
+		roiStatus,
 		limitations,
 	};
 }
