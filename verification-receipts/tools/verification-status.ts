@@ -22,6 +22,8 @@ export type DecisionProvider = {
 	/** Exact model id sent in the request body. */
 	model: string;
 	endpoint: string;
+	/** Additional compatible endpoints accepted for this provider (e.g. legacy alpha or GA v1 route). */
+	compatibleEndpoints?: readonly string[];
 	/** Credential environment variables, highest precedence first. */
 	authEnv: readonly string[];
 	status: DecisionProviderStatus;
@@ -37,6 +39,7 @@ export const DECISION_PROVIDERS: readonly DecisionProvider[] = [
 		provider: "openrouter",
 		model: "typesafe/jev-1.14",
 		endpoint: "https://openrouter.ai/api/alpha/decisions",
+		compatibleEndpoints: ["https://openrouter.ai/api/v1/decisions"],
 		authEnv: ["JEV_ADVISOR_API_KEY", "OPENROUTER_API_KEY"],
 		status: "baseline",
 		contextTokens: 262144,
@@ -47,10 +50,22 @@ export const DECISION_PROVIDERS: readonly DecisionProvider[] = [
 		provider: "openrouter",
 		model: "google/gemini-decision-1",
 		endpoint: "https://openrouter.ai/api/alpha/decisions",
+		compatibleEndpoints: ["https://openrouter.ai/api/v1/decisions"],
 		authEnv: ["JEV_ADVISOR_API_KEY", "OPENROUTER_API_KEY"],
 		status: "baseline",
 		contextTokens: 262144,
 		note: "$0.10/1M input tokens, $0 output; text+image+audio+video+file inputs; noul/choice(2..255)/score(2..255).",
+	},
+	{
+		id: "openrouter/google/gemini-decision-2",
+		provider: "openrouter",
+		model: "google/gemini-decision-2",
+		endpoint: "https://openrouter.ai/api/v1/decisions",
+		compatibleEndpoints: ["https://openrouter.ai/api/alpha/decisions"],
+		authEnv: ["JEV_ADVISOR_API_KEY", "OPENROUTER_API_KEY"],
+		status: "baseline",
+		contextTokens: 262144,
+		note: "$0.10/1M input tokens, $0 output; text+image+audio+video+file inputs; noul/choice(2..255)/score(2..255); /api/v1/decisions primary with /api/alpha/decisions compat.",
 	},
 ];
 
@@ -152,7 +167,25 @@ export function validateNoulAnswer(answer: unknown): InvalidTypedAnswer | { ok: 
 	return { ok: true, noul: answer.noul, ...(answer.confidence === undefined ? {} : { confidence: answer.confidence }) };
 }
 
-/** Scores may be fractional; distribution keys, when present, are zero-based ordinal indices. */
+function normalizeScoreProbabilities(criteriaCount: number, value: unknown): Record<string, unknown> | null {
+	if (Array.isArray(value)) {
+		if (value.length !== criteriaCount || Object.keys(value).length !== criteriaCount) return null;
+		const mapped: Record<string, unknown> = {};
+		for (let i = 0; i < criteriaCount; i++) {
+			const raw = value[i];
+			mapped[String(i)] = raw === 0 ? 0 : raw;
+		}
+		return mapped;
+	}
+	if (value === null || typeof value !== "object") return null;
+	return value as Record<string, unknown>;
+}
+
+/**
+ * Scores may be fractional; distributions accept either a positional array of
+ * length `criteriaCount` (OpenRouter wire shape) or a zero-based ordinal map
+ * keyed `"0".."N-1"`, normalizing both to canonical `"0".."N-1"` records.
+ */
 export function validateScoreAnswer(criteriaCount: number, answer: unknown): InvalidTypedAnswer | {
 	ok: true; score: number; confidence?: number; probabilities?: Record<string, number>;
 } {
@@ -162,9 +195,17 @@ export function validateScoreAnswer(criteriaCount: number, answer: unknown): Inv
 	}
 	const checked = { ok: true as const, score: answer.score, ...(answer.confidence === undefined ? {} : { confidence: answer.confidence }) };
 	if (answer.probabilities === undefined) return checked;
+	const candidate = normalizeScoreProbabilities(criteriaCount, answer.probabilities);
+	if (candidate === null) return { ok: false, reason: "invalid_answer" };
 	const labels = Array.from({ length: criteriaCount }, (_, i) => String(i));
-	const map = validateProbabilityMap(labels, answer.probabilities, { complete: true });
-	return map.ok ? { ...checked, probabilities: map.probabilities } : { ok: false, reason: "invalid_answer" };
+	const map = validateProbabilityMap(labels, candidate, { complete: true });
+	if (!map.ok) return { ok: false, reason: "invalid_answer" };
+	const probabilities: Record<string, number> = {};
+	for (const label of labels) {
+		const val = map.probabilities[label];
+		probabilities[label] = val === 0 ? 0 : val;
+	}
+	return { ...checked, probabilities };
 }
 
 import { constants as resultsConstants, promises as resultsFs } from 'node:fs';

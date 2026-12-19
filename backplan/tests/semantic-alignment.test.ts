@@ -246,6 +246,23 @@ describe("answer validation and adoption", () => {
 		expect(result.adopted).toBe(true);
 	});
 
+	test("accepts OpenRouter wire-array score.probabilities and normalizes them to ordinal keys", async () => {
+		const { fetchImpl } = harness(
+			validResponse({
+				verifiability: { type: "score", score: 3, confidence: 0.85, probabilities: [0.02, 0.03, 0.1, 0.85] },
+			}),
+		);
+		const result = scored(await evaluateBackplanAlignment(buttonPlan, { fetchImpl, env: { OPENROUTER_API_KEY: "fixture-key" } }));
+		expect(result.answers.verifiability).toMatchObject({
+			score: 3,
+			index: 3,
+			label: "strong",
+			probabilities: { "0": 0.02, "1": 0.03, "2": 0.1, "3": 0.85 },
+			adopted: true,
+		});
+		expect(result.answers.verifiability.margin).toBeCloseTo(0.75, 10);
+	});
+
 	test("noul is p(true): p>=0.5 decides the gap, confidence and binary margin decide adoption", async () => {
 		const below = scored(
 			await evaluateBackplanAlignment(buttonPlan, {
@@ -369,6 +386,7 @@ describe("answer validation and adoption", () => {
 			validResponse({ verifiability: { type: "score", score: 4, confidence: 0.9, probabilities: { "0": 0, "1": 0, "2": 0.1, "3": 0.9 } } }),
 			validResponse({ verifiability: { type: "score", score: -0.1 } }),
 			validResponse({ verifiability: { type: "score", score: 2, confidence: 0.9, probabilities: { "0": 0, "1": 0, "2": 0.5, "3": 0.5, extra: 0 } } }),
+			validResponse({ verifiability: { type: "score", score: 2, confidence: 0.9, probabilities: [0.1, 0.9] } }),
 			{ model, answers: { goal_gap: { type: "refusal" } } },
 		];
 		for (const body of cases) {
