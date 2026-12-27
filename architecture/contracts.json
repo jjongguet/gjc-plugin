@@ -2,14 +2,23 @@
   "$schema": "https://jjongguet.internal/schemas/contracts.v2.schema.json",
   "schemaVersion": 2,
   "repo": "jjongguet/gjc-plugin",
-  "description": "Independently installable gajae-code evidence plugin collection (workspace-standard plugin-ts 1.1.0, plugin-no-server). Shared decision/results core and pure plugin libraries are isolated from host adapters, subprocess/browser/wiki shells, committed bundle builders, and repo-native supervisor/nightly-review/self-improve CLIs.",
+  "description": "Independently installable gajae-code evidence plugin collection (root workspace-standard plugin-ts 1.1.0 with root plugin-no-server check; dashboard/ is an isolated Next.js 16 web sub-app). Only the 3 truly pure zero-I/O TypeScript libraries live in corePaths; manifests/results/dashboard ports live in portPaths; I/O plugin libraries, adapters, committed bundle builders, supervisor, nightly-review, self-improve, dashboard adapters, and Hermes integration live in shellPaths.",
   "corePaths": [
     "shared/lib/decision-contract.ts",
-    "shared/lib/results.ts",
     "backplan/lib/backplan.ts",
+    "jev-advisor/lib/alignment.ts"
+  ],
+  "portPaths": [
+    "gjc-plugin.json",
+    "standard.json",
+    "steps.json",
+    "jev-advisor/semantic.openapi.json",
+    "shared/lib/results.ts",
+    "dashboard/src/ports/envelopes.ts"
+  ],
+  "shellPaths": [
     "backplan/lib/semantic-alignment.ts",
     "jev-advisor/lib/decision.ts",
-    "jev-advisor/lib/alignment.ts",
     "jev-advisor/lib/alignment-journal.ts",
     "jev-advisor/lib/semantic.ts",
     "jev-advisor/lib/semantic-budget.ts",
@@ -17,28 +26,21 @@
     "verification-receipts/lib/loop.ts",
     "verification-receipts/lib/outcomes.ts",
     "verification-receipts/lib/receipts.ts",
+    "verification-receipts/lib/runner.ts",
     "ui-regression/lib/scenario.ts",
+    "ui-regression/lib/aside.ts",
+    "wiki/lib/wiki.ts",
     "rrsi/lib/rrsi.ts",
     "rrsi/lib/periodic.ts",
+    "aside-memory/lib/memory.ts",
+    "egm/lib/readiness.ts",
     "memory-dream/lib/dream.ts",
     "memory-dream/lib/notice.ts",
     "lessons/lib/correction.ts",
     "lessons/lib/notice.ts",
+    "lessons/lib/root.ts",
     "lessons/lib/select.ts",
     "rea/lib/readiness.ts",
-    "egm/lib/readiness.ts"
-  ],
-  "portPaths": [
-    "gjc-plugin.json",
-    "standard.json",
-    "jev-advisor/semantic.openapi.json"
-  ],
-  "shellPaths": [
-    "verification-receipts/lib/runner.ts",
-    "ui-regression/lib/aside.ts",
-    "wiki/lib/wiki.ts",
-    "aside-memory/lib/memory.ts",
-    "lessons/lib/root.ts",
     "*/src/*.adapter.ts",
     "*/scripts/build.mjs",
     "scripts/*.mjs",
@@ -46,46 +48,58 @@
     "supervisor/lib/*.mjs",
     "nightly-review/bin/*.mjs",
     "nightly-review/lib/*.mjs",
+    "self-improve/lib/*.mjs",
     "self-improve/scripts/*.mjs",
+    "self-improve/domains/*/adapter.mjs",
+    "self-improve/jev-checkpoint/lib/*.mjs",
+    "dashboard/src/adapters/envelopes.ts",
+    "dashboard/src/proxy.ts",
+    "integrations/hermes/jev-gate/__init__.py",
     "integrations/hermes/jev-gate/gate.py"
   ],
   "forbiddenCoreImports": [
     "express",
     "next",
-    "fastify"
+    "fastify",
+    "node:fs",
+    "node:fs/promises",
+    "node:child_process",
+    "node:os",
+    "node:http",
+    "node:https"
   ],
   "allowedExceptions": [],
   "implicitCouplings": [
     {
       "id": "plugin-sources-and-committed-bundles",
-      "title": "Shared and plugin library sources coupled with committed generated tools/ and hooks/ bundles",
+      "title": "All 11 plugins' library and adapter sources coupled with committed generated tools/ and hooks/ bundles",
       "kind": "build_artifact",
       "watchPaths": [
         "shared/lib/*.ts",
-        "backplan/lib/*.ts",
-        "jev-advisor/lib/*.ts",
-        "verification-receipts/lib/*.ts",
-        "rrsi/lib/*.ts",
-        "memory-dream/lib/*.ts",
-        "lessons/lib/*.ts"
+        "*/lib/*.ts",
+        "*/src/*.adapter.ts"
       ],
       "coupledPaths": [
-        "gjc-plugin.json"
+        "gjc-plugin.json",
+        "*/tools/*.ts",
+        "*/hooks/*.ts"
       ],
       "tests": [
-        "scripts/run-checks.mjs"
+        "scripts/run-checks.mjs",
+        "scripts/tests/architecture-contracts.test.mjs"
       ],
       "bidirectional": false,
       "mustCoCheck": true,
-      "note": "bun run build:check enforces committed <plugin>/tools/ and <plugin>/hooks/ match source bundles byte-for-byte."
+      "note": "bun run build:check enforces all 11 plugins' committed <plugin>/tools/ and <plugin>/hooks/ match source bundles byte-for-byte."
     },
     {
       "id": "pr-policy-and-workflows",
-      "title": "GitHub workflows coupled with no-auto-PR-execution policy checker",
+      "title": "All 3 GitHub workflows coupled with no-auto-PR-execution policy checker",
       "kind": "ci_policy",
       "watchPaths": [
         ".github/workflows/ci.yml",
-        ".github/workflows/pr-validate.yml"
+        ".github/workflows/pr-validate.yml",
+        ".github/workflows/generate-advisor.yml"
       ],
       "coupledPaths": [
         "scripts/check-pr-policy.mjs"
@@ -99,14 +113,16 @@
     },
     {
       "id": "path-hygiene-and-evidence",
-      "title": "Path hygiene checkers coupled with append-only self-improve ledger exceptions",
+      "title": "Path hygiene checkers coupled with all 3 hash-pinned allowlisted files",
       "kind": "hygiene_invariant",
       "watchPaths": [
         "scripts/check-paths.mjs",
         "scripts/check-evidence-paths.mjs"
       ],
       "coupledPaths": [
-        "self-improve/ledger.jsonl"
+        "self-improve/ledger.jsonl",
+        "self-improve/evidence/p2b/replay-b0b1.json",
+        "artifacts/jjo1093-installed-surface-20261111/recorded-20261028.input.json"
       ],
       "tests": [
         "scripts/tests/checks.test.mjs"
@@ -128,7 +144,8 @@
         "docs/agent-rules.md"
       ],
       "tests": [
-        "scripts/check-doc-links.mjs"
+        "scripts/check-doc-links.mjs",
+        "scripts/tests/architecture-contracts.test.mjs"
       ],
       "bidirectional": true,
       "mustCoCheck": true,

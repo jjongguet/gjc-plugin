@@ -14,7 +14,7 @@
     {
       "id": "workspace_standard",
       "path": "standard.json",
-      "purpose": "Workspace standard declaration (plugin-ts v1.1.0, 9 enforced checks)"
+      "purpose": "Workspace standard declaration (plugin-ts v1.1.0, 9 enforced checks on root package.json)"
     },
     {
       "id": "maintainer_steps",
@@ -34,33 +34,59 @@
     {
       "id": "jev_semantic_openapi",
       "path": "jev-advisor/semantic.openapi.json",
-      "purpose": "OpenAPI contract for optional jev-advisor semantic endpoint"
+      "purpose": "Outbound OpenAPI 3.1.0 consumer contract for optional jev-advisor semantic endpoint"
+    },
+    {
+      "id": "dashboard_package",
+      "path": "dashboard/package.json",
+      "purpose": "Isolated Next.js 16 + React 19 + Supabase PostgREST dashboard sub-app (separate from root plugin-no-server package)"
     },
     {
       "id": "personal_wiki_local",
-      "repo": "jjongguet/personal-wiki",
+      "repo": "jjongguet-org/personal-wiki",
       "path": "README.md",
-      "purpose": "Read-only local wiki/lessons integration via WIKI_ROOT, GJC_COMPOUND_ROOT, or GJC_LESSONS_WIKI"
+      "archived": true,
+      "purpose": "Historical local wiki/lessons integration via WIKI_ROOT, GJC_COMPOUND_ROOT, or GJC_LESSONS_WIKI (repo archived 2026-12-06)"
     }
   ],
   "domain_entities": {
-    "PluginBundleIndex": "gjc-plugin.json referencing 11 self-contained bundles (jev-advisor, verification-receipts, ui-regression, wiki, rea, backplan, rrsi, aside-memory, egm, memory-dream, lessons), each with gajae-plugin.json and committed tools/hooks build outputs",
+    "PluginBundleIndex": {
+      "index": "gjc-plugin.json",
+      "plugins": {
+        "aside-memory": "0.0.2",
+        "backplan": "0.0.12",
+        "egm": "0.0.2",
+        "jev-advisor": "0.0.20",
+        "lessons": "0.0.1",
+        "memory-dream": "0.0.1",
+        "rea": "0.0.8",
+        "rrsi": "0.0.7",
+        "ui-regression": "0.0.12",
+        "verification-receipts": "0.0.13",
+        "wiki": "0.0.9"
+      }
+    },
     "SharedResultEnvelope": "shared/lib/results.ts (PluginOutcome, ResultsUsage, ResultsSnapshot, ResultsLockInfo) persisted fail-closed under ~/.gjc-plugin/",
     "DecisionContract": "shared/lib/decision-contract.ts (DECISION_PROVIDERS, NO_DECISION_REASONS, CONFIDENCE_KINDS, probability/score validators)",
     "SelfImproveLedger": "self-improve/ledger.jsonl append-only hash-chained ledger gated by git archive HEAD scratch guard runs",
     "WorkspaceSupervisor": "supervisor/ deterministic stall detector and Discord summary CLI",
     "NightlyReviewPipeline": "nightly-review/ multi-lens diff-quoted code review and Linear issue filing CLI",
-    "HermesJevGate": "integrations/hermes/jev-gate/gate.py Python integration for Hermes agent"
+    "DashboardSubApp": "dashboard/ standalone Next.js 16 web application with DASHBOARD_TOKEN auth middleware (dashboard/src/proxy.ts) and Supabase PostgREST adapter (dashboard/src/adapters/envelopes.ts)",
+    "HermesJevGate": "integrations/hermes/jev-gate/{__init__.py,gate.py} Python integration for Hermes agent"
   },
   "state_machines": {
     "decision_advice": {
-      "states": ["advised_fast", "advised_balanced", "advised_strong", "no_decision"],
-      "note": "Advisory only (shadow mode default); missing credentials deterministically yield no_decision."
+      "states": ["decision", "no_decision"],
+      "advice_tiers": ["fast", "balanced", "strong"],
+      "check_verdicts": ["correct", "incorrect", "unsure"],
+      "note": "Matches jev-advisor/lib/decision.ts (shadow mode default; keyless deterministically returns no_decision)."
     },
-    "self_improve_proposal": {
-      "states": ["proposed", "guarded_in_git_archive", "accepted", "rejected", "appended_to_ledger"],
-      "initial": "proposed",
-      "terminal": ["appended_to_ledger"]
+    "self_improve_verdict": {
+      "verdicts": ["adopt", "reject", "inconclusive"],
+      "row_kinds": ["cycle", "adoption", "policy"],
+      "install_states": ["not_attempted", "upgraded", "failed"],
+      "policy_decisions": ["deploy", "retire"],
+      "note": "Matches VERDICTS, ROW_KINDS, INSTALL_STATES, POLICY_DECISIONS in self-improve/lib/types.mjs."
     },
     "pr_validation_lane": {
       "states": ["pr_opened", "owner_dispatched_preflight", "candidate_readonly_checks", "trusted_main_verify", "status_posted"],
@@ -70,13 +96,77 @@
     }
   },
   "error_codes": {
-    "store_corrupt": "Private result store version mismatch or corrupted inventory",
-    "unsupported_surface": "gjc plugin install rejected non-canonical manifest fields",
-    "no_decision": "Explicit keyless/disabled/error fallback from jev-advisor or memory-dream",
-    "corpus_below_pass_gate": "rrsi replay corpus below minimum threshold for policy evaluation",
-    "invalid_input": "Strict input rejection (e.g. rea_readiness requires empty object {})",
-    "absolute_home_path": "scripts/check-paths.mjs fail-closed rejection of un-allowlisted absolute home paths in tracked files",
-    "drift": "bun run build:check mismatch between source files and committed generated tools/hooks"
+    "no_decision_reasons": [
+      "off",
+      "missing_key",
+      "missing_context",
+      "insufficient_evidence",
+      "invalid_context",
+      "invalid_case_id",
+      "invalid_facts",
+      "invalid_answer",
+      "request_cap",
+      "response_cap",
+      "redirect",
+      "timeout",
+      "transport",
+      "http_auth",
+      "http_credit",
+      "http_rate",
+      "http_server",
+      "http_error"
+    ],
+    "ui_scenario_reasons": [
+      "scenario_object",
+      "scenario_fields",
+      "scenario_id",
+      "scenario_expected_behavior",
+      "scenario_steps",
+      "scenario_step",
+      "scenario_first_goto",
+      "scenario_origin",
+      "scenario_url",
+      "scenario_url_scheme",
+      "scenario_url_host",
+      "scenario_url_unsafe",
+      "scenario_url_sensitive",
+      "scenario_selector",
+      "scenario_selector_unsafe",
+      "scenario_value",
+      "scenario_assert_kind",
+      "scenario_match",
+      "scenario_expected",
+      "scenario_no_assertion",
+      "scenario_action",
+      "scenario_sensitive"
+    ],
+    "results_snapshot_reasons": [
+      "store_busy",
+      "store_corrupt",
+      "unsafe_path",
+      "resource_limit",
+      "changed_during_read",
+      "store_unavailable"
+    ],
+    "loop_gap_kinds": [
+      "no_receipt_after_gate",
+      "receipt_not_passed",
+      "receipt_no_tests",
+      "receipt_incomplete",
+      "receipt_stale",
+      "receipt_changed_during_run",
+      "receipt_freshness_unavailable",
+      "changed_test_uncovered",
+      "state_unavailable",
+      "not_a_repository"
+    ],
+    "cli_and_hygiene_codes": {
+      "unsupported_surface": "gjc plugin install rejected non-canonical manifest fields",
+      "corpus_below_pass_gate": "rrsi replay corpus below minimum threshold for policy evaluation",
+      "invalid_input": "Strict input rejection (e.g. rea_readiness requires empty object {})",
+      "absolute_home_path": "scripts/check-paths.mjs fail-closed rejection of un-allowlisted absolute home paths in tracked files",
+      "drift": "bun run build:check mismatch between source files and committed generated tools/hooks"
+    }
   },
   "policies_and_budgets": {
     "version": "0.0.31",
@@ -85,10 +175,12 @@
     "standard_version": "1.1.0",
     "plugin_count": 11,
     "private_store_root": "~/.gjc-plugin/",
+    "lessons_staged_data_default": "~/.gjc/plugin-data/lessons/corrections.jsonl",
     "private_store_dir_mode": "0700",
     "private_store_file_mode": "0600",
     "no_timers_invariant": true,
-    "no_server_deps_invariant": true,
+    "root_plugin_no_server_invariant": true,
+    "dashboard_nextjs_subapp_isolated": true,
     "no_absolute_home_paths_invariant": true,
     "no_automatic_pr_ci_execution": true,
     "memory_dream_notice_max_lines": 5,
@@ -107,6 +199,11 @@
       "egm",
       "memory-dream",
       "lessons"
+    ],
+    "decision_providers": [
+      "openrouter/typesafe/jev-1.14",
+      "openrouter/google/gemini-decision-1",
+      "openrouter/google/gemini-decision-2"
     ],
     "standard_checks": [
       "standard-json",
@@ -130,10 +227,36 @@
   "env_contract": {
     "JEV_ADVISOR_API_KEY": "Primary optional decision-model API key for jev-advisor, verification-receipts adequacy notes, and memory-dream",
     "OPENROUTER_API_KEY": "Fallback optional decision-model API key",
-    "WIKI_ROOT": "Local personal-wiki checkout path for wiki plugin (default ~/jjongguet/personal-wiki)",
-    "GJC_COMPOUND_ROOT": "Primary local personal-wiki checkout override for lessons plugin",
-    "GJC_LESSONS_WIKI": "Secondary local personal-wiki checkout override for lessons plugin",
-    "GJC_PLUGIN_DATA": "Override private plugin result/state root (default ~/.gjc-plugin/)",
+    "OPENROUTER_DECISION_API_KEY": "Alternate decision API key checked by memory-dream/lib/dream.ts",
+    "OPENGATEWAY_API_KEY": "Optional decision-routes key for self-improve/jev-checkpoint",
+    "GJC_PLUGIN_DATA": "Lessons correction staging root override read ONLY by lessons/lib/correction.ts (default ~/.gjc/plugin-data; NOT read by shared/lib/results.ts)",
+    "MEMORY_DREAM_RESULTS_DIR": "Override directory for memory-dream results (default ~/.gjc-plugin/memory-dream)",
+    "MEMORY_DREAM_AGENT_DIR": "Override agent directory inspected by memory-dream",
+    "GJC_ASIDE_MEMORY_ACCOUNT": "Default numeric account ID for aside-memory when account argument is omitted",
+    "WIKI_ROOT": "Local wiki checkout path for wiki plugin (falls back to ~/jjongguet/personal-wiki only if scripts/wiki.py exists; otherwise missing_wiki)",
+    "GJC_COMPOUND_ROOT": "Primary local wiki checkout override for lessons plugin",
+    "GJC_LESSONS_WIKI": "Secondary local wiki checkout override for lessons plugin",
+    "JEV_ALIGNMENT_MODE": "Alignment hook execution mode for jev-advisor",
+    "JEV_ALIGNMENT_LATENCY_BUDGET_MS": "Latency budget override for jev-advisor alignment checks",
+    "JEV_ALIGNMENT_SEND_AUTHORITY_TEXT": "Opt-in flag allowing authority text transmission in jev-advisor/lib/semantic.ts",
+    "JEV_BASH_BRIDGE": "Optional bash bridge flag in jev-advisor",
+    "JEV_HEALTH_LINE": "Toggle session-start health line in jev-advisor",
+    "RRSI_PERIODIC": "Enable periodic rrsi hook execution",
+    "RRSI_PERIODIC_INTERVAL_MS": "Interval override for rrsi periodic checks",
+    "JEV_GATE_DATA_ROOT": "Hermes jev-gate private state root (default ~/.hermes/plugins/jev-gate-data)",
+    "JEV_GATE_CONFIG": "Hermes jev-gate config JSON path override",
+    "JEV_GATE_KEY_FILE": "Hermes jev-gate credential key file path",
+    "JEV_GATE_JOBS": "Hermes jev-gate jobs path override",
+    "JEV_GATE_EXECUTIONS_DB": "Hermes jev-gate SQLite executions DB path override",
+    "DASHBOARD_TOKEN": "Auth middleware bearer/cookie token for dashboard/src/proxy.ts",
+    "SUPABASE_URL": "Supabase PostgREST base URL for dashboard/src/adapters/envelopes.ts",
+    "SUPABASE_SERVICE_ROLE_KEY": "Supabase service role key for dashboard/src/adapters/envelopes.ts",
+    "DISCORD_REPORT_WEBHOOK_URL": "Discord summary webhook for supervisor/lib/cli.mjs",
+    "GITHUB_TOKEN": "GitHub API token for supervisor/lib/ci.mjs",
+    "MINI_HOST": "Remote mini SSH host target for supervisor collection",
+    "NIGHTLY_LINEAR_CLI": "Linear CLI override for nightly-review/lib/linear.mjs",
+    "NIGHTLY_LINEAR_PYTHON": "Python executable override for nightly-review/bin/linear-transport.py",
+    "GJC_TEST_CONCURRENCY": "Parallel test step concurrency cap for scripts/run-checks.mjs",
     "SELF_IMPROVE_SKIP_SMOKE": "Set to 1 in environments without a local gjc binary so host smoke guards explicitly skip"
   },
   "metrics_contract": [
@@ -143,11 +266,14 @@
     "self_improve_ledger_entries"
   ],
   "storage_and_runtime": {
-    "runtime": "bun-1.4-node-22-python-3",
+    "runtime": "bun-1.4-node-24-python-3",
     "private_store": "~/.gjc-plugin/ (0700 dirs, 0600 files, symlink/hardlink rejected fail-closed)",
+    "lessons_staged_store": "~/.gjc/plugin-data/lessons/ (overridable via GJC_PLUGIN_DATA)",
+    "hermes_jev_gate_store": "~/.hermes/plugins/jev-gate-data (overridable via JEV_GATE_DATA_ROOT)",
     "credential_locations": [
       "process environment",
       "~/.gjc/agent/jev-advisor/.env",
+      "~/.gjc/agent/jev-advisor/settings.env (non-secret defaults)",
       "~/.gjc/agent/.env"
     ],
     "ci_model": "push-main ci.yml + owner-dispatched pr-validate.yml (zero pull_request triggers)"
@@ -162,10 +288,24 @@
       "scripts/check-evidence-paths.mjs",
       "scripts/check-doc-links.mjs",
       "scripts/check-pr-policy.mjs",
+      "scripts/check-plugin-cli.mjs",
+      "scripts/check-audit-claims.mjs",
       "scripts/verify-installed-surface.mjs",
       "supervisor/bin/supervisor.mjs",
+      "supervisor/bin/session-guard",
       "nightly-review/bin/nightly-review.mjs",
-      "self-improve/scripts/run.mjs"
+      "nightly-review/bin/compare-models.mjs",
+      "nightly-review/bin/evaluate-decisions.mjs",
+      "nightly-review/bin/nightly-scheduler.mjs",
+      "self-improve/scripts/run.mjs",
+      "rrsi/scripts/rrsi-cli.mjs",
+      "rrsi/scripts/journal-dream.mjs",
+      "egm/scripts/install.ts",
+      "integrations/hermes/jev-gate/__init__.py",
+      "integrations/hermes/jev-gate/gate.py",
+      "dashboard GET /",
+      "dashboard GET /dashboard",
+      "dashboard GET /dashboard/login"
     ]
   }
 }
